@@ -1,0 +1,1 @@
+Germany01 client-only Vision UDP443; server Vision retained. Mapping: /var/lib/pasarguard/overrides/client-flow-overrides.json; code backup: /var/lib/pasarguard/overrides/subscription-share-status.py.before-client-flow-20261105T234302Z
