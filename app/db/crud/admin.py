@@ -86,6 +86,8 @@ def build_admin_details(
         username=db_admin.username,
         total_users=int(total_users or 0),
         used_traffic=used_traffic,
+        allocation_billing=db_admin.allocation_billing,
+        allocation_used_traffic=int(db_admin.allocation_used_traffic or 0),
         data_limit=db_admin.data_limit,
         status=db_admin.status,
         telegram_id=db_admin.telegram_id,
@@ -169,7 +171,9 @@ async def create_admin(db: AsyncSession, admin: AdminCreate) -> Admin:
     Returns:
         Admin: The created admin object.
     """
-    db_admin = Admin(**admin.model_dump(exclude={"password"}), hashed_password=await hash_password(admin.password))
+    values = admin.model_dump(exclude={"password"})
+    values["allocation_billing"] = bool(admin.allocation_billing)
+    db_admin = Admin(**values, allocation_initialized=bool(admin.allocation_billing), hashed_password=await hash_password(admin.password))
     db.add(db_admin)
     await db.commit()
     await db.refresh(db_admin)
@@ -189,6 +193,10 @@ async def update_admin(db: AsyncSession, db_admin: Admin, modified_admin: AdminM
     Returns:
         Admin: The updated admin object.
     """
+    if modified_admin.allocation_billing is not None:
+        db_admin.allocation_billing = modified_admin.allocation_billing
+        if db_admin.allocation_billing and db_admin.status == AdminStatus.limited:
+            db_admin.status = AdminStatus.active
     if modified_admin.status is not None and modified_admin.status != db_admin.status:
         db_admin.status = modified_admin.status
         db_admin.last_status_change = datetime.now(UTC)
@@ -198,6 +206,7 @@ async def update_admin(db: AsyncSession, db_admin: Admin, modified_admin: AdminM
         if db_admin.status != AdminStatus.disabled:
             should_be_limited = (
                 db_admin.data_limit is not None
+                and not db_admin.allocation_billing
                 and db_admin.data_limit > 0
                 and db_admin.used_traffic >= db_admin.data_limit
             )
@@ -523,6 +532,7 @@ async def get_usage_percentage_reached_admins(
         .options(selectinload(Admin.role))
         .where(
             Admin.status == AdminStatus.active,
+            Admin.allocation_billing.is_(False),
             Admin.data_limit.isnot(None),
             Admin.data_limit > 0,
             (Admin.used_traffic * 100) >= (Admin.data_limit * percentage),
@@ -626,6 +636,7 @@ async def get_active_to_limited_admins(db: AsyncSession) -> list[Admin]:
         .options(selectinload(Admin.role))
         .where(
             Admin.status == AdminStatus.active,
+            Admin.allocation_billing.is_(False),
             Admin.data_limit.isnot(None),
             Admin.data_limit > 0,
             Admin.used_traffic >= Admin.data_limit,
@@ -642,6 +653,7 @@ async def get_limited_admin_ids_with_user_sync(db: AsyncSession) -> set[int]:
         .join(AdminRole, Admin.role_id == AdminRole.id)
         .where(
             Admin.status == AdminStatus.limited,
+            Admin.allocation_billing.is_(False),
             AdminRole.disconnect_users_when_limited.is_(True),
         )
     )
@@ -678,6 +690,9 @@ async def reset_admin_usage(db: AsyncSession, db_admin: Admin) -> Admin:
     Returns:
         Admin: The updated admin.
     """
+    # Reload and lock the current counter before logging/resetting it.
+    await db.refresh(db_admin, attribute_names=["used_traffic", "status"], with_for_update=True)
+
     await delete_admin_notification_reminders(db, db_admin.id, ReminderType.data_usage)
 
     if db_admin.used_traffic == 0:

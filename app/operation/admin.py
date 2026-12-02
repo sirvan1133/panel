@@ -101,6 +101,11 @@ class AdminOperation(BaseOperation):
         self, db: AsyncSession, db_admin: Admin, modified_admin: AdminModify, current_admin: AdminDetails
     ) -> AdminDetails:
         """Modify an existing admin's details."""
+        if not current_admin.is_owner and current_admin.id == db_admin.id and (
+            (modified_admin.allocation_billing is not None and modified_admin.allocation_billing != db_admin.allocation_billing)
+            or (db_admin.allocation_billing and modified_admin.data_limit is not None and modified_admin.data_limit != db_admin.data_limit)
+        ):
+            await self.raise_error(message="You cannot change your own allocation billing or credit limits.", code=403)
         # Owner can only be modified by themselves via normal routes.
         is_owner_target = self._is_owner_admin(db_admin)
         is_self = current_admin.id is not None and db_admin.id == current_admin.id
@@ -316,6 +321,8 @@ class AdminOperation(BaseOperation):
 
     async def _reset_admin_usage(self, db: AsyncSession, db_admin: Admin, admin: AdminDetails) -> AdminDetails:
         """Reset an admin's traffic usage and log the action."""
+        if not admin.is_owner and admin.id == db_admin.id:
+            await self.raise_error(message="Non-owner admins cannot reset their own usage.", code=403)
         old_status = db_admin.status
         db_admin = await reset_admin_usage(db, db_admin=db_admin)
 
@@ -482,6 +489,8 @@ class AdminOperation(BaseOperation):
     ) -> BulkAdminsActionResponse:
         """Reset usage for selected admins by ID."""
         db_admins = await self._get_validated_bulk_admins(db, bulk_admins.ids, admin)
+        if not admin.is_owner and any(target.id == admin.id for target in db_admins):
+            await self.raise_error(message="Non-owner admins cannot reset their own usage.", code=403)
         for db_admin in db_admins:
             old_users_sync_blocked = await admin_users_sync_blocked(db_admin)
             db_admin = await reset_admin_usage(db, db_admin=db_admin)

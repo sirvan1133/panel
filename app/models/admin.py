@@ -128,6 +128,8 @@ class AdminDetails(AdminContactInfo):
 
     total_users: int = 0
     used_traffic: int = 0
+    allocation_billing: bool = False
+    allocation_used_traffic: int = 0
     data_limit: int | None = None
     status: AdminStatus = AdminStatus.active
     sub_template: str | None = None
@@ -165,6 +167,7 @@ class AdminDetails(AdminContactInfo):
 
 
 class AdminModify(BaseModel):
+    allocation_billing: bool | None = None
     password: str | None = None
     telegram_id: int | None = None
     discord_webhook: str | None = None

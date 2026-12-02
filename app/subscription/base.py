@@ -205,6 +205,8 @@ class BaseSubscription:
 
         if finalmask is None:
             finalmask = {}
+        elif hasattr(finalmask, "model_dump"):
+            finalmask = finalmask.model_dump(mode="json", by_alias=True, exclude_none=True)
         obfs_password = ""
         # A core config may hold explicit nulls, so read optional sections with "or"
         quic_params: dict = finalmask.get("quicParams") or {}

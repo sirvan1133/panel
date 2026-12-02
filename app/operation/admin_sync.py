@@ -29,6 +29,8 @@ async def admin_users_sync_blocked(admin: Admin) -> bool:
             role = None
 
     if admin.status == AdminStatus.limited:
+        if admin.allocation_billing:
+            return False
         return bool(role and role.disconnect_users_when_limited)
     if admin.status == AdminStatus.disabled:
         return bool(role and role.disconnect_users_when_disabled)

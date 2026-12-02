@@ -87,6 +87,22 @@ def _build_subscription_config(
     return None
 
 
+
+
+def _apply_client_flow_override(inbound):
+    # Client-only override; never change server account flow.
+    try:
+        with open("/var/lib/pasarguard/overrides/client-flow-overrides.json") as file:
+            overrides = __import__("json").load(file)
+    except (OSError, ValueError, TypeError):
+        return inbound
+    flow = overrides.get(inbound.inbound_tag) if isinstance(overrides, dict) else None
+    if (inbound.protocol == "vless" and inbound.network in {"tcp", "raw"}
+            and inbound.inbound_flow == "xtls-rprx-vision"
+            and flow == "xtls-rprx-vision-udp443"):
+        return inbound.model_copy(update={"inbound_flow": flow})
+    return inbound
+
 async def generate_subscription(
     user: UsersResponseWithInbounds,
     config_format: str,
@@ -332,6 +348,8 @@ async def process_host(
     user_id = proxies.get("_user_id")
     if user_id is not None:
         settings["_user_id"] = user_id
+        if inbound.protocol == "masque":
+            settings["user"] = str(user_id)
 
     # Each WG interface only gets the user's peer IP from its own subnet.
     if inbound.protocol == "wireguard":
@@ -459,6 +477,28 @@ async def process_inbounds_and_tags(
     proxy_settings = user.proxy_settings.dict()
     proxy_settings["_user_id"] = user.id
     hosts = await filter_hosts(list((await host_manager.get_hosts()).values()), user.status)
+    # Display only status notifications for inactive users, including accounts without groups.
+    # These localhost:1 placeholders do not grant proxy access or alter group membership.
+    allowed_inbounds = user.inbounds
+    if user.status in (UserStatus.expired, UserStatus.limited, UserStatus.disabled):
+        expected_remark = (
+            "⛔ به علت بدهی قطع گردید" if user.status == UserStatus.disabled
+            else "⚠️ اشتراک شما تمام شد ⚠️"
+        )
+        notice_hosts = [h for h in hosts if h.inbound_tag == "Holderbot" and h.remark == expected_remark]
+        if user.status == UserStatus.disabled:
+            hosts = notice_hosts
+        else:
+            id_hosts = [h for h in hosts if h.inbound_tag == "VLESS TCP Header NoTLS"
+                        and h.remark == "\u0622\u06cc\u062f\u06cc \u0634\u0645\u0627 : {USERNAME}"]
+            reason = (
+                "\u062d\u062c\u0645 \u0627\u0634\u062a\u0631\u0627\u06a9 \u0634\u0645\u0627 \u062a\u0645\u0627\u0645 \u0634\u062f"
+                if user.status == UserStatus.limited
+                else "\u062a\u0627\u0631\u06cc\u062e \u0627\u0634\u062a\u0631\u0627\u06a9 \u0634\u0645\u0627 \u0628\u0647 \u067e\u0627\u06cc\u0627\u0646 \u0631\u0633\u06cc\u062f"
+            )
+            hosts = id_hosts[:1] + [h.model_copy(update={"remark": reason}) for h in notice_hosts]
+        allowed_inbounds = list(user.inbounds or []) + [h.inbound_tag for h in hosts]
+        hosts = [h.model_copy(update={"address": ["127.0.0.1"], "port": [1]}) for h in hosts]
     if randomize_order and len(hosts) > 1:
         random.shuffle(hosts)
 
@@ -476,12 +516,14 @@ async def process_inbounds_and_tags(
         if host_data.network in XRAY_ONLY_NETWORKS and not isinstance(conf, XrayConfiguration):
             # Links, sing-box, Clash and Outline cannot carry these transports.
             continue
-        result = await process_host(host_data, format_variables, user.inbounds, proxy_settings, custom_variables)
+        result = await process_host(host_data, format_variables, allowed_inbounds, proxy_settings, custom_variables)
         if not result:
             continue
 
         inbound_copy: SubscriptionInboundData
         inbound_copy, settings = result
+        if isinstance(conf, (StandardLinks, XrayConfiguration)):
+            inbound_copy = _apply_client_flow_override(inbound_copy)
 
         # Format remark and address with user variables
         remark = _format_dynamic_value(inbound_copy.remark, format_variables)

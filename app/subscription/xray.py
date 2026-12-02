@@ -721,6 +721,10 @@ class XrayConfiguration(BaseSubscription):
 
         security = inbound.tls_config.tls if inbound.tls_config.tls != "none" else None
         tls_settings = self._apply_tls(inbound.tls_config, security) if security else None
+        # Preserve the deployed QUIC/Hysteria client format. uTLS fingerprints
+        # describe TCP ClientHello profiles, not this QUIC transport.
+        if network == "hysteria" and tls_settings:
+            tls_settings.pop("fingerprint", None)
 
         # Handle fragment/noise - create dialer outbound
         extra_outbounds = []

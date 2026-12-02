@@ -119,6 +119,9 @@ class Admin(Base, CreatedAtUTCMixin):
     discord_webhook: Mapped[str | None] = mapped_column(String(1024), default=None)
     used_traffic: Mapped[int] = mapped_column(BigInteger, default=0)
     data_limit: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    allocation_billing: Mapped[bool] = mapped_column(default=False, server_default="0")
+    allocation_initialized: Mapped[bool] = mapped_column(default=False, server_default="0")
+    allocation_used_traffic: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     status: Mapped[AdminStatus] = mapped_column(
         SQLEnum(AdminStatus, name="adminstatus", create_constraint=True),
         default=AdminStatus.active,

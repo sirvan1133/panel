@@ -164,6 +164,9 @@ async def _ignore_worker_sync_message(_: dict):
 
 async def database_operational_error_handler(request: Request, exc: DBAPIError):
     orig = getattr(exc, "orig", None)
+    if "ALLOCATION_CREDIT:" in str(orig):
+        message = str(orig).split("ALLOCATION_CREDIT:", 1)[1].strip().rstrip("')\"")
+        return JSONResponse(status_code=409, content={"detail": message})
     error_summary = f"{type(orig).__name__}: {orig}" if orig else type(exc).__name__
     logger.warning(f"Database unavailable while handling {request.method} {request.url.path}: {error_summary}")
     return JSONResponse(
